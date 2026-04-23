@@ -117,6 +117,9 @@ pub struct TransactionStatusResponse {
     pub amount_fee: Option<u64>,
     /// Human-readable message from the anchor, if any.
     pub message: Option<String>,
+    /// Optional sender reference note (e.g. invoice number) for reconciliation.
+    /// Max 100 characters, plain text only. Never used for business logic.
+    pub memo: Option<String>,
 }
 
 /// Whether the transaction is a deposit or withdrawal.
@@ -173,9 +176,27 @@ pub struct RawTransactionResponse {
     pub amount_out: Option<u64>,
     pub amount_fee: Option<u64>,
     pub message: Option<String>,
+    /// Optional sender reference note for reconciliation (max 100 chars, plain text).
+    pub memo: Option<String>,
 }
 
 // ── Service functions ─────────────────────────────────────────────────────────
+
+/// Maximum allowed length for a sender memo field.
+pub const MEMO_MAX_LEN: usize = 100;
+
+/// Validate a memo string: max 100 chars, plain text only (no control chars or
+/// common injection characters). Returns `Err` if the memo is invalid.
+pub fn validate_memo(memo: &str) -> Result<(), Error> {
+    if memo.len() > MEMO_MAX_LEN {
+        return Err(Error::invalid_transaction_intent());
+    }
+    // Reject control characters and characters commonly used in injection attacks
+    if memo.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '\'' | '`' | ';' | '\\')) {
+        return Err(Error::invalid_transaction_intent());
+    }
+    Ok(())
+}
 
 /// Normalize a raw anchor deposit response into a canonical [`DepositResponse`].
 ///
@@ -228,12 +249,18 @@ pub fn initiate_withdrawal(raw: RawWithdrawalResponse) -> Result<WithdrawalRespo
 /// Normalize a raw anchor transaction-status response into a canonical
 /// [`TransactionStatusResponse`].
 ///
-/// Returns `Err(Error::invalid_transaction_intent())` if the transaction ID is missing.
+/// Returns `Err(Error::invalid_transaction_intent())` if the transaction ID is missing
+/// or if the memo fails validation (too long or contains disallowed characters).
 pub fn fetch_transaction_status(
     raw: RawTransactionResponse,
 ) -> Result<TransactionStatusResponse, Error> {
     if raw.transaction_id.is_empty() {
         return Err(Error::invalid_transaction_intent());
+    }
+
+    // Validate memo if present — never silently truncate, always reject invalid input
+    if let Some(ref m) = raw.memo {
+        validate_memo(m)?;
     }
 
     Ok(TransactionStatusResponse {
@@ -248,6 +275,7 @@ pub fn fetch_transaction_status(
         amount_out: raw.amount_out,
         amount_fee: raw.amount_fee,
         message: raw.message,
+        memo: raw.memo,
     })
 }
 
@@ -292,6 +320,7 @@ mod tests {
             amount_out: Some(99),
             amount_fee: Some(1),
             message: None,
+            memo: None,
         }
     }
 
@@ -383,5 +412,71 @@ mod tests {
             r.kind = Some(s.to_string());
             assert_eq!(fetch_transaction_status(r).unwrap().kind, TransactionKind::Deposit, "failed for {s}");
         }
+    }
+
+    // ── Memo field tests ──────────────────────────────────────────────────────
+
+    #[test]
+    fn test_memo_saves_and_returns_correctly() {
+        let mut raw = raw_tx_status();
+        raw.memo = Some("Invoice #1234".to_string());
+        let resp = fetch_transaction_status(raw).unwrap();
+        assert_eq!(resp.memo, Some("Invoice #1234".to_string()));
+    }
+
+    #[test]
+    fn test_remittance_without_memo_works_as_before() {
+        let raw = raw_tx_status(); // memo: None
+        let resp = fetch_transaction_status(raw).unwrap();
+        assert_eq!(resp.memo, None);
+        assert_eq!(resp.status, TransactionStatus::Completed);
+    }
+
+    #[test]
+    fn test_memo_at_max_length_is_accepted() {
+        let mut raw = raw_tx_status();
+        raw.memo = Some("A".repeat(MEMO_MAX_LEN));
+        assert!(fetch_transaction_status(raw).is_ok());
+    }
+
+    #[test]
+    fn test_memo_exceeding_100_chars_is_rejected() {
+        let mut raw = raw_tx_status();
+        raw.memo = Some("A".repeat(MEMO_MAX_LEN + 1));
+        assert_eq!(fetch_transaction_status(raw), Err(Error::invalid_transaction_intent()));
+    }
+
+    #[test]
+    fn test_memo_with_injection_chars_is_rejected() {
+        for bad in &["<script>", "'; DROP TABLE", "foo`bar", r"back\slash", "\"quoted\""] {
+            let mut raw = raw_tx_status();
+            raw.memo = Some(bad.to_string());
+            assert!(
+                fetch_transaction_status(raw).is_err(),
+                "expected rejection for memo: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_memo_plain_text_with_allowed_chars_is_accepted() {
+        for good in &["Invoice #1234", "REF-2026-001", "Payment for order 99", "Ref: ABC/123"] {
+            let mut raw = raw_tx_status();
+            raw.memo = Some(good.to_string());
+            assert!(
+                fetch_transaction_status(raw).is_ok(),
+                "expected acceptance for memo: {good}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_memo_standalone() {
+        assert!(validate_memo("Invoice #1234").is_ok());
+        assert!(validate_memo("").is_ok());
+        assert!(validate_memo(&"x".repeat(100)).is_ok());
+        assert!(validate_memo(&"x".repeat(101)).is_err());
+        assert!(validate_memo("<inject>").is_err());
+        assert!(validate_memo("foo;bar").is_err());
     }
 }

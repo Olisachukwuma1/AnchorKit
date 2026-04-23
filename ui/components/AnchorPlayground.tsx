@@ -357,6 +357,12 @@ const SEP_PROTOCOLS: SEPProtocol[] = [
             placeholder: "uuid",
             required: true,
           },
+          {
+            key: "memo",
+            label: "Memo (optional)",
+            placeholder: "e.g. Invoice #1234",
+            required: false,
+          },
         ],
       },
     ],
@@ -1382,14 +1388,25 @@ export default function AnchorPlayground() {
                 ◈ Parameters
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {activeEp.params.map((p) => (
+                {activeEp.params.map((p) => {
+                  const isMemo = p.key === "memo";
+                  const memoLen = isMemo ? (params[p.key] ?? "").length : 0;
+                  const memoOver = memoLen > 100;
+                  return (
                   <div key={p.key}>
                     <div
-                      style={{ fontSize: 9, color: mutedCol, marginBottom: 4 }}
+                      style={{ fontSize: 9, color: mutedCol, marginBottom: 4, display: "flex", justifyContent: "space-between" }}
                     >
-                      {p.label}
-                      {p.required && (
-                        <span style={{ color: "#ff5577" }}> *</span>
+                      <span>
+                        {p.label}
+                        {p.required && (
+                          <span style={{ color: "#ff5577" }}> *</span>
+                        )}
+                      </span>
+                      {isMemo && (
+                        <span style={{ color: memoOver ? "#ff5577" : mutedCol }}>
+                          {memoLen}/100
+                        </span>
                       )}
                     </div>
                     <input
@@ -1398,7 +1415,7 @@ export default function AnchorPlayground() {
                         padding: "7px 10px",
                         fontSize: 11,
                         background: inputBg,
-                        border: `1px solid ${inputBord}`,
+                        border: `1px solid ${memoOver ? "#ff5577" : inputBord}`,
                         borderRadius: 5,
                         outline: "none",
                         color: textCol,
@@ -1407,11 +1424,11 @@ export default function AnchorPlayground() {
                         transition: "border-color 0.2s",
                       }}
                       onFocus={(e) => {
-                        e.currentTarget.style.borderColor = neon + "70";
-                        e.currentTarget.style.boxShadow = `0 0 0 2px ${neon}18`;
+                        e.currentTarget.style.borderColor = memoOver ? "#ff5577" : neon + "70";
+                        e.currentTarget.style.boxShadow = `0 0 0 2px ${memoOver ? "#ff557718" : neon + "18"}`;
                       }}
                       onBlur={(e) => {
-                        e.currentTarget.style.borderColor = inputBord;
+                        e.currentTarget.style.borderColor = memoOver ? "#ff5577" : inputBord;
                         e.currentTarget.style.boxShadow = "none";
                       }}
                       placeholder={p.placeholder}
@@ -1424,7 +1441,8 @@ export default function AnchorPlayground() {
                       }
                     />
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

@@ -24,6 +24,8 @@ export interface TransactionTimelineProps {
   onRetry?: () => void;
   onClose?: () => void;
   className?: string;
+  /** Optional sender reference note (e.g. invoice number). Hidden if empty. */
+  memo?: string;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -164,7 +166,7 @@ function ProgressBar({
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function TransactionTimeline({
-  type, amount, asset, id, events, currentStatus, onRetry, onClose,
+  type, amount, asset, id, events, currentStatus, onRetry, onClose, memo,
 }: TransactionTimelineProps) {
   const failed = isFailed(currentStatus);
   const completed = isCompleted(currentStatus);
@@ -245,6 +247,24 @@ export function TransactionTimeline({
             {statusMeta.label}
           </span>
         </div>
+
+        {/* Memo — only rendered when present */}
+        {memo && memo.trim().length > 0 && (
+          <div style={{
+            display: "flex", alignItems: "center", gap: 8,
+            padding: "7px 12px",
+            borderRadius: 8,
+            background: "rgba(255,255,255,0.6)",
+            border: "1px solid rgba(0,0,0,0.07)",
+          }}>
+            <span style={{ ...mono, fontSize: 9, fontWeight: 700, letterSpacing: "0.14em", color: "#94a3b8", textTransform: "uppercase", flexShrink: 0 }}>
+              Memo
+            </span>
+            <span style={{ ...mono, fontSize: 11, color: "#475569", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {memo}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* ── Timeline ── */}
